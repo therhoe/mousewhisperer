@@ -93,3 +93,130 @@ test("the classic store report uses the shared parser instead of its own copy", 
     /function (resolveFocusedSnapshotResource|inferResourceTypeFromPagePath|inferResourceHandleFromPagePath|normalizeStorefrontPath)\b/,
   );
 });
+
+// Task 4: one Admin GraphQL request turns handles into Shopify resources.
+const lookup = loadModule("app/utils/page-resource.server.ts");
+function fakeAdmin(reply) {
+  const calls = [];
+  return {
+    calls,
+    graphql: async (query, options) => {
+      calls.push({ query, variables: options?.variables });
+      return typeof reply === "function" ? reply() : reply;
+    },
+  };
+}
+const res = (resourceType, resourceHandle) => ({ resourceType, resourceHandle });
+
+test("every page is looked up in one aliased Admin GraphQL request", async () => {
+  const admin = fakeAdmin(
+    Response.json({
+      data: {
+        r0: { id: "gid://shopify/Product/1", title: "Boot", handle: "boot" },
+        r1: { id: "gid://shopify/Collection/2", title: "Winter", handle: "winter" },
+        r2: {
+          nodes: [
+            { id: "gid://shopify/Page/4", title: "Old FAQ", handle: "faq-old" },
+            { id: "gid://shopify/Page/3", title: "FAQ", handle: "faq" },
+          ],
+        },
+        r3: { nodes: [{ id: "gid://shopify/Blog/5", title: "News", handle: "news" }] },
+        r4: {
+          nodes: [
+            { id: "gid://shopify/Article/7", title: "Press launch", handle: "launch", blog: { handle: "press" } },
+            { id: "gid://shopify/Article/6", title: "Launch", handle: "launch", blog: { handle: "news" } },
+          ],
+        },
+      },
+    }),
+  );
+  const found = await lookup.findPageResources(admin, [
+    res("PRODUCT", "boot"),
+    res("COLLECTION", "winter"),
+    res("PAGE", "faq"),
+    res("BLOG", "news"),
+    res("BLOG", "news/launch"),
+    res("HOMEPAGE", "__homepage__"),
+    res("PRODUCT", "boot"),
+  ]);
+  assert.equal(admin.calls.length, 1);
+  const { query, variables } = admin.calls[0];
+  assert.match(query, /^query PageProjectResources\(\$h0: String!, \$h1: String!, \$h2: String!, \$h3: String!, \$h4: String!\)/);
+  assert.match(query, /r0: productByIdentifier\(identifier: \{ handle: \$h0 \}\) \{ id title handle \}/);
+  assert.match(query, /r1: collectionByIdentifier\(identifier: \{ handle: \$h1 \}\) \{ id title handle \}/);
+  assert.match(query, /r2: pages\(first: 5, query: \$h2\) \{ nodes \{ id title handle \} \}/);
+  assert.match(query, /r3: blogs\(first: 5, query: \$h3\) \{ nodes \{ id title handle \} \}/);
+  assert.match(query, /r4: articles\(first: 10, query: \$h4\) \{ nodes \{ id title handle blog \{ handle \} \} \}/);
+  assert.doesNotMatch(query, /r5:/, "The homepage and the repeated product need no lookup");
+  assert.deepEqual(plain(variables), { h0: "boot", h1: "winter", h2: "handle:faq", h3: "handle:news", h4: "handle:launch" });
+  assert.deepEqual(plain(Object.fromEntries(found)), {
+    "PRODUCT:boot": { id: "gid://shopify/Product/1", title: "Boot", handle: "boot" },
+    "COLLECTION:winter": { id: "gid://shopify/Collection/2", title: "Winter", handle: "winter" },
+    "PAGE:faq": { id: "gid://shopify/Page/3", title: "FAQ", handle: "faq" },
+    "BLOG:news": { id: "gid://shopify/Blog/5", title: "News", handle: "news" },
+    "BLOG:news/launch": { id: "gid://shopify/Article/6", title: "Launch", handle: "news/launch" },
+    "HOMEPAGE:__homepage__": { id: "gid://shopify/Homepage/__homepage__", title: "Homepage", handle: "__homepage__" },
+  });
+});
+
+test("a handle Shopify does not have, or cannot have, is not found", async () => {
+  const unsafe = 'x") { id } shop(';
+  const admin = fakeAdmin(Response.json({ data: { r0: null, r1: { nodes: [] } } }));
+  const found = await lookup.findPageResources(admin, [
+    res("PRODUCT", "gone"),
+    res("PAGE", "missing"),
+    res("PAGE", "a b"),
+    res("PRODUCT", unsafe),
+    res("BLOG", "a/b/c"),
+  ]);
+  assert.equal(admin.calls.length, 1);
+  assert.doesNotMatch(admin.calls[0].query, /r2:/, "Unsafe handles never reach the query");
+  assert.deepEqual(plain(Object.fromEntries(found)), {
+    "PRODUCT:gone": null,
+    "PAGE:missing": null,
+    "PAGE:a b": null,
+    [`PRODUCT:${unsafe}`]: null,
+    "BLOG:a/b/c": null,
+  });
+});
+
+test("handles match without regard to case", async () => {
+  const admin = fakeAdmin(Response.json({ data: { r0: { id: "gid://shopify/Product/1", title: "Boot", handle: "boot" } } }));
+  const found = await lookup.findPageResources(admin, [res("PRODUCT", "Boot")]);
+  assert.equal(plain(admin.calls[0].variables).h0, "boot");
+  assert.equal(found.get("PRODUCT:Boot").id, "gid://shopify/Product/1");
+});
+
+test("no request when nothing needs Shopify", async () => {
+  const admin = fakeAdmin(Response.json({ data: {} }));
+  const found = await lookup.findPageResources(admin, [res("HOMEPAGE", "__homepage__")]);
+  assert.equal(admin.calls.length, 0);
+  assert.equal(found.get("HOMEPAGE:__homepage__").title, "Homepage");
+});
+
+test("Shopify failing to answer fails the whole lookup; partial errors keep the data", async () => {
+  const failures = [
+    new Response("down", { status: 502 }),
+    Response.json({ errors: [{ message: "Throttled" }] }),
+    () => {
+      throw new Error("network");
+    },
+  ];
+  for (const reply of failures)
+    await assert.rejects(
+      lookup.findPageResources(fakeAdmin(reply), [res("PRODUCT", "boot")]),
+      (error) =>
+        error.name === "PageResourceLookupError" &&
+        error.status === 503 &&
+        error.message === "Shopify could not look up these pages. Please retry.",
+    );
+  const partial = fakeAdmin(
+    Response.json({
+      data: { r0: null, r1: { id: "gid://shopify/Collection/2", title: "Winter", handle: "winter" } },
+      errors: [{ message: "r0 failed" }],
+    }),
+  );
+  const found = await lookup.findPageResources(partial, [res("PRODUCT", "boot"), res("COLLECTION", "winter")]);
+  assert.equal(found.get("PRODUCT:boot"), null);
+  assert.equal(found.get("COLLECTION:winter").title, "Winter");
+});
