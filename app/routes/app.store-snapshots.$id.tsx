@@ -46,6 +46,7 @@ import {
   getBillingDisplayAccess,
 } from "../utils/billing.server";
 import { GrowthProjectError, transitionGrowthMeasurement } from "../utils/growth-projects.server";
+import { resolvePageResource, type PageResource } from "../utils/page-resource";
 
 const DEFAULT_FOCUSED_SNAPSHOT_TARGET_VISITORS = 1000;
 const MIN_FOCUSED_SNAPSHOT_TARGET_VISITORS = 25;
@@ -1850,32 +1851,10 @@ async function getFocusedSnapshotsCreatedFromStoreSnapshot(
     );
 }
 
-type FocusedSnapshotResource = {
-  resourceType: ResourceType;
-  resourceHandle: string;
-};
-
-function resolveFocusedSnapshotResource({
-  pagePath,
-  pageType,
-  resourceHandle,
-}: {
-  pagePath: string;
-  pageType: ResourceType | null;
-  resourceHandle: string | null;
-}): FocusedSnapshotResource | null {
-  const resourceType = pageType || inferResourceTypeFromPagePath(pagePath);
-  const resolvedHandle =
-    resourceHandle || inferResourceHandleFromPagePath(pagePath, resourceType);
-
-  if (!resourceType || !resolvedHandle) return null;
-  return { resourceType, resourceHandle: resolvedHandle };
-}
-
 function getFocusedSnapshotResource(
   page: StoreSnapshotPageSummary,
-): FocusedSnapshotResource | null {
-  return resolveFocusedSnapshotResource({
+): PageResource | null {
+  return resolvePageResource({
     pagePath: page.pagePath,
     pageType: page.pageType,
     resourceHandle: page.resourceHandle,
@@ -1884,49 +1863,6 @@ function getFocusedSnapshotResource(
 
 function isPageSnapshotEligible(page: StoreSnapshotPageSummary) {
   return Boolean(getFocusedSnapshotResource(page));
-}
-
-function normalizeStorefrontPath(value: string | null | undefined): string {
-  if (!value) return "/";
-
-  try {
-    const url = new URL(value, "https://example.com");
-    const path = url.pathname || "/";
-    return path.length > 1 ? path.replace(/\/+$/, "") : "/";
-  } catch {
-    const path = value.split("?")[0].split("#")[0] || "/";
-    return path.startsWith("/")
-      ? path.replace(/\/+$/, "") || "/"
-      : `/${path.replace(/\/+$/, "")}`;
-  }
-}
-
-function inferResourceTypeFromPagePath(path: string): ResourceType | null {
-  const normalized = normalizeStorefrontPath(path);
-  if (normalized === "/") return "HOMEPAGE";
-  if (normalized.startsWith("/products/")) return "PRODUCT";
-  if (normalized.startsWith("/collections/")) return "COLLECTION";
-  if (normalized.startsWith("/pages/")) return "PAGE";
-  if (normalized.startsWith("/blogs/")) return "BLOG";
-  return null;
-}
-
-function inferResourceHandleFromPagePath(
-  path: string,
-  resourceType: ResourceType | null,
-) {
-  const normalized = normalizeStorefrontPath(path);
-  if (resourceType === "HOMEPAGE") return "__homepage__";
-
-  const matchers: Partial<Record<ResourceType, RegExp>> = {
-    PRODUCT: /^\/products\/([^/?#]+)/,
-    COLLECTION: /^\/collections\/([^/?#]+)/,
-    PAGE: /^\/pages\/([^/?#]+)/,
-    BLOG: /^\/blogs\/(.+)$/,
-  };
-  const matcher = resourceType ? matchers[resourceType] : null;
-  const match = matcher ? normalized.match(matcher) : null;
-  return match ? decodeURIComponent(match[1]) : null;
 }
 
 // Single fetch applies route headers to data requests too; Shopify needs
