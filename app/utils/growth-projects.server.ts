@@ -267,7 +267,9 @@ async function prepareCapture(shop: string, admin: Admin) {
   return access;
 }
 
-export async function createGrowthProject(shop: string, admin: Admin, form: FormData, options: { startMeasurement?: boolean } = {}) {
+// sourceMeasurementId: the store measurement whose results created this Page Project
+// (spec 7.3). Like startMeasurement, only an authenticated route sets it, never a form field.
+export async function createGrowthProject(shop: string, admin: Admin, form: FormData, options: { startMeasurement?: boolean; sourceMeasurementId?: string | null } = {}) {
   const input = parseGrowthProjectInput(form);
   // A/B quick-create needs an owned container, not a competing baseline capture.
   // This option is controlled by the authenticated route, never a form flag.
@@ -307,7 +309,10 @@ export async function createGrowthProject(shop: string, admin: Admin, form: Form
           shop, resourceType: pageType, productId: resolvedPage.id, productTitle: resolvedPage.title, productHandle: resolvedPage.handle,
         } });
       }
-      const project = await db.growthProject.create({ data: { id: projectId, shop, ...input, resourceProjectId: resource?.id || null } });
+      const project = await db.growthProject.create({ data: {
+        id: projectId, shop, ...input, resourceProjectId: resource?.id || null,
+        sourceMeasurementId: options.sourceMeasurementId || null,
+      } });
       return measurement && access
         ? insertMeasurement(db, project, measurementId, measurement, access)
         : { projectId, measurementId: null };

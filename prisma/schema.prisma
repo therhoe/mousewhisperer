@@ -62,6 +62,9 @@ model GrowthProject {
   defaultMedium     String?
   defaultCampaign   String?
   journeyTracking   Boolean                 @default(false)
+  // The store measurement whose results created this Page Project (spec 7.3). A plain
+  // column without a relation: a deleted source leaves a harmless id.
+  sourceMeasurementId String?
   createdAt         DateTime                @default(now())
   updatedAt         DateTime                @updatedAt
   measurements      GrowthMeasurement[]
@@ -70,6 +73,7 @@ model GrowthProject {
 
   @@index([shop, updatedAt])
   @@index([resourceProjectId])
+  @@index([sourceMeasurementId])
 }
 
 model GrowthProjectActivity {

@@ -117,6 +117,15 @@ try {
   assert.equal(measurement.storeSnapshot.usesAcquisitionSessions, true);
   await assert.rejects(server.createGrowthProject(shop, {}, form()), /already running/);
   assert.equal(await db.growthProject.count({ where: { shop } }), 1);
+  // Page Projects created from store results remember that measurement (plan 3b).
+  // Only the authenticated route sets it, never a form field.
+  assert.equal((await db.growthProject.findUnique({ where: { id: result.projectId } })).sourceMeasurementId, null);
+  const forged = await server.createGrowthProject(shop, {}, form({ sourceMeasurementId: "forged" }), { startMeasurement: false });
+  assert.equal((await db.growthProject.findUnique({ where: { id: forged.projectId } })).sourceMeasurementId, null);
+  const linked = await server.createGrowthProject(shop, {}, form(), { startMeasurement: false, sourceMeasurementId: result.measurementId });
+  assert.equal((await db.growthProject.findUnique({ where: { id: linked.projectId } })).sourceMeasurementId, result.measurementId);
+  assert.equal((await db.growthProject.findMany({ where: { sourceMeasurementId: result.measurementId } })).length, 1);
+  await db.growthProject.deleteMany({ where: { id: { in: [forged.projectId, linked.projectId] } } });
   await assert.rejects(server.getGrowthProject(other, result.projectId), /not found/);
   await assert.rejects(server.transitionGrowthMeasurement(other, result.projectId, result.measurementId, "complete"), /not found/);
   trackerState = "missing";
