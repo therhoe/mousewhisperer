@@ -176,8 +176,9 @@ async function loadReport(
       count(*) FILTER (WHERE converted) AS conversions, count(*) FILTER (WHERE exited) AS exits,
       ${revenueColumns}
       FROM page_sessions GROUP BY path ORDER BY count(*) DESC, path LIMIT 500),
+    -- Up to 50 rows; the Top exit pages card shows five at a time.
     exit_pages AS (SELECT path, exits, sessions, 100.0 * exits / NULLIF(sessions, 0) AS "exitRate"
-      FROM page_rows WHERE exits > 0 ORDER BY exits DESC, path LIMIT 5)`
+      FROM page_rows WHERE exits > 0 ORDER BY exits DESC, path LIMIT 50)`
     : Prisma.sql`, next_pages AS (SELECT CASE WHEN "exitPath" ~* ${PRIVATE_PATH} THEN '/private-page' ELSE left("exitPath", 600) END AS path,
       count(*) AS "pageViews" FROM views WHERE "exitPath" LIKE '/%' GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 5)`;
   const layoutJson = store
@@ -299,9 +300,10 @@ async function loadReport(
       COALESCE(100.0 * count(*) FILTER (WHERE converted) / NULLIF(count(*), 0), 0) AS "conversionRate", ${revenueColumns}
       FROM filtered GROUP BY device ORDER BY count(*) DESC, device),
     -- A term is listed only once two sessions used it, so one-off personal searches never show.
+    -- Up to 50 rows; the Top searches card shows five at a time.
     searches AS (SELECT left(lower(btrim(search)), 100) AS term, count(DISTINCT id) AS sessions FROM views
       WHERE COALESCE(btrim(search), '') <> '' GROUP BY 1 HAVING count(DISTINCT id) >= 2
-      ORDER BY count(DISTINCT id) DESC, 1 LIMIT 5),
+      ORDER BY count(DISTINCT id) DESC, 1 LIMIT 50),
     exits AS (SELECT CASE WHEN "exitType" IN ('internal_link','checkout','back_button','window_closed','idle','external_link') THEN "exitType" ELSE 'unknown' END AS "type",
       count(*) AS "pageViews", 100.0 * count(*) / NULLIF((SELECT count(*) FROM views), 0) AS share FROM views GROUP BY 1)
     ${layoutSections}

@@ -95,6 +95,11 @@ const common = {
   "../utils/i18n": i18n,
   "../utils/revenue": load("app/utils/revenue.ts"),
   "./GrowthOverviewCard": tile,
+  "../utils/pagination": load("app/utils/pagination.ts"),
+  "./TablePagination": load("app/components/TablePagination.tsx", {
+    "@shopify/polaris": polaris,
+    "../utils/i18n": i18n,
+  }),
 };
 const render = (component, props) => renderToStaticMarkup(el(component, props));
 
@@ -743,4 +748,76 @@ test("the funnel marks a partly recorded comparison revenue and explains the mar
   });
   assert.match(complete, /Revenue=€480\.50 \[€100\.00 in Baseline\]/);
   assert.doesNotMatch(complete, /Some orders have no recorded amount/);
+});
+
+// Plan 3b: Top searches and Top exit pages show five rows per page.
+const asPlain = (value) => JSON.parse(JSON.stringify(value));
+const terms = (count) =>
+  Array.from({ length: count }, (_, i) => ({ term: `term ${String(i).padStart(2, "0")}`, sessions: 40 - i }));
+const exitRows = (count) =>
+  Array.from({ length: count }, (_, i) => ({
+    path: `/pages/exit-${String(i).padStart(2, "0")}`,
+    exits: 30 - i,
+    sessions: 60,
+    exitRate: 50 - i,
+  }));
+
+test("pageSlice clamps the page and never shows an empty page", () => {
+  const { pageSlice } = load("app/utils/pagination.ts");
+  const rows = Array.from({ length: 12 }, (_, i) => i);
+  assert.deepEqual(asPlain(pageSlice(rows, 0, 5)), { rows: [0, 1, 2, 3, 4], current: 0, pageCount: 3 });
+  assert.deepEqual(asPlain(pageSlice(rows, 2, 5).rows), [10, 11]);
+  assert.equal(pageSlice(rows, 9, 5).current, 2, "A page past the end shows the last page");
+  assert.equal(pageSlice(rows, -1, 5).current, 0);
+  assert.equal(pageSlice(rows, Number.NaN, 5).current, 0);
+  assert.deepEqual(asPlain(pageSlice([], 0, 5)), { rows: [], current: 0, pageCount: 1 });
+});
+
+test("table pagination steps one page at a time and hides itself for one page", () => {
+  const seen = [];
+  const { TablePagination } = load("app/components/TablePagination.tsx", {
+    "@shopify/polaris": new Proxy(
+      { Pagination: (props) => { seen.push(props); return el("nav", null, props.label); } },
+      { get: (target, name) => target[name] || simple("div") },
+    ),
+    "../utils/i18n": i18n,
+  });
+  const pages = [];
+  render(TablePagination, { current: 1, pageCount: 3, onPage: (page) => pages.push(page) });
+  assert.equal(seen[0].label, "Page 2 of 3");
+  assert.equal(seen[0].hasPrevious, true);
+  assert.equal(seen[0].hasNext, true);
+  seen[0].onNext();
+  seen[0].onPrevious();
+  assert.deepEqual(pages, [2, 0]);
+  assert.equal(render(TablePagination, { current: 0, pageCount: 1, onPage() {} }), "");
+});
+
+test("top searches and top exit pages show five rows per page", () => {
+  const { GrowthEngagementMetrics } = load("app/components/GrowthEngagementMetrics.tsx", common);
+  const html = render(GrowthEngagementMetrics, {
+    summary: { ...summary, topSearches: terms(12) },
+    layout: "store",
+    exitPages: exitRows(7),
+    currency: "EUR",
+  });
+  assert.match(html, /term 04/);
+  assert.doesNotMatch(html, /term 05/);
+  assert.match(html, /\/pages\/exit-04/);
+  assert.doesNotMatch(html, /\/pages\/exit-05/);
+  assert.match(html, /Page 1 of 3/, "12 search terms make three pages");
+  assert.match(html, /Page 1 of 2/, "7 exit pages make two pages");
+});
+
+test("five or fewer rows show no pagination", () => {
+  const { GrowthEngagementMetrics } = load("app/components/GrowthEngagementMetrics.tsx", common);
+  const html = render(GrowthEngagementMetrics, {
+    summary: { ...summary, topSearches: terms(5) },
+    layout: "store",
+    exitPages: exitRows(5),
+    currency: "EUR",
+  });
+  assert.match(html, /term 04/);
+  assert.match(html, /\/pages\/exit-04/);
+  assert.doesNotMatch(html, /Page 1 of/);
 });

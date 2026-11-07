@@ -723,6 +723,58 @@ try {
     [3, 2, 40, 1, 1],
     "A two-page journey counts its order once; the USD order is unpriced",
   );
+  // Plan 3b: Top searches and Top exit pages return up to 50 rows; the cards page them.
+  const listProject = await db.growthProject.create({
+    data: { shop, title: "Long lists", goal: "Page the top lists", scope: "STORE" },
+  });
+  const listCapture = await db.storeSnapshot.create({
+    data: {
+      shop,
+      name: "Long lists",
+      completionMode: "TIME_WINDOW",
+      durationDays: 7,
+      endsAt: new Date("2026-12-31"),
+      usesAcquisitionSessions: true,
+    },
+  });
+  const listMeasurement = await db.growthMeasurement.create({
+    data: {
+      projectId: listProject.id,
+      name: "Long lists",
+      completionMode: "DURATION",
+      durationDays: 7,
+      storeSnapshotId: listCapture.id,
+    },
+  });
+  // 120 one-page sessions: 60 search terms and 60 exit pages, each used by two sessions.
+  await db.storeSnapshotVisit.createMany({
+    data: Array.from({ length: 120 }, (_, i) => {
+      const n = String(i % 60).padStart(2, "0");
+      return {
+        storeSnapshotId: listCapture.id,
+        sessionId: `browser-list-${i}`,
+        pageViewId: `list-${i}`,
+        pagePath: `/pages/exit-${n}`,
+        resourceType: "PAGE",
+        visitorType: "REAL",
+        acquisitionId: `acq_list_${i}`,
+        acquisitionSource: "facebook",
+        acquisitionStartedAt: later(i),
+        startedAt: later(i),
+        timeOnPage: 1000,
+        scrollDepth: 10,
+        exitType: "back_button",
+        searchQuery: `term ${n}`,
+      };
+    }),
+  });
+  const lists = await report(listProject.id, listMeasurement.id);
+  assert.equal(lists.engagementSummary.topSearches.length, 50);
+  assert.deepEqual(plain(lists.engagementSummary.topSearches[0]), { term: "term 00", sessions: 2 });
+  assert.equal(lists.engagementSummary.topSearches[49].term, "term 49");
+  assert.equal(lists.exitPaths.exitPages.length, 50);
+  assert.equal(lists.exitPaths.exitPages[0].path, "/pages/exit-00");
+  assert.equal(lists.exitPaths.exitPages[49].path, "/pages/exit-49");
   console.log(
     "PASS: funnel, click-through rule, searches, devices, medians, exit paths, page rows (buyers, private paths, URL variants), layout-only sections, cohorts, empty filters, imported measurements, and per-session revenue for store, page, channel and customer captures in the shop currency, with an order delivered twice counted once",
   );
