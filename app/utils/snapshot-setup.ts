@@ -17,6 +17,12 @@ export function trackerEditorUrl(shop: string, apiKey: string) {
   return url.toString();
 }
 
+// Where a merchant connects or reconnects this app's checkout pixel.
+export function customerEventsUrl(shop: string) {
+  if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/i.test(shop)) return null;
+  return `https://${shop}/admin/settings/customer_events`;
+}
+
 // App Bridge's older bundled typings do not yet describe theme activations.
 export function trackerActivationState(extensions: unknown): TrackerState {
   if (!Array.isArray(extensions)) return "unknown";

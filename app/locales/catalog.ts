@@ -985,12 +985,17 @@ export const catalog: Record<string, readonly [string, string, string]> = {
     "此项目的页面不可用。",
     "此專案的頁面無法使用。",
   ],
-  "Checkout tracking could not be configured. No measurement was started. Please retry.":
+  "Checkout tracking could not be configured. Check that the Snapshot app pixel is connected under Settings → Customer events, then retry.":
     [
-      "Die Checkout-Erfassung konnte nicht eingerichtet werden. Es wurde keine Messung gestartet. Bitte erneut versuchen.",
-      "无法配置结账跟踪，未启动任何测量，请重试。",
-      "無法設定結帳追蹤，尚未啟動任何測量，請重試。",
+      "Die Checkout-Erfassung konnte nicht eingerichtet werden. Prüfen Sie, ob das App-Pixel von Snapshot unter Einstellungen → Kundenereignisse verbunden ist, und versuchen Sie es dann erneut.",
+      "无法配置结账跟踪。请在“设置 → 客户事件”中确认 Snapshot 的应用像素已连接，然后重试。",
+      "無法設定結帳追蹤。請在「設定 → 顧客事件」中確認 Snapshot 的應用程式像素已連線，然後再試一次。",
     ],
+  "Open Customer events": [
+    "Kundenereignisse öffnen",
+    "打开客户事件",
+    "開啟顧客事件",
+  ],
   "Page not found.": ["Seite nicht gefunden.", "未找到页面。", "找不到頁面。"],
   "Invalid measurement action.": [
     "Ungültige Messungsaktion.",

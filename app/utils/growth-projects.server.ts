@@ -256,14 +256,17 @@ async function insertMeasurement(db: Prisma.TransactionClient, project: GrowthPr
 
 async function prepareCapture(shop: string, admin: Admin) {
   const [access, tracker] = await Promise.all([getBillingAccess(shop), savedTrackerState(admin)]);
-  if (tracker !== "active") throw new GrowthProjectError(
-    tracker === "missing"
+  if (tracker !== "active") {
+    const message = tracker === "missing"
       ? "Enable Snapshot Tracker in the theme editor, save, then return here."
-      : "Tracker activation could not be verified. Save your live theme and retry.",
-    409,
-  );
+      : "Tracker activation could not be verified. Save your live theme and retry.";
+    throw new GrowthProjectError(message, 409, message, {}, "tracker");
+  }
   const pixel = await ensureWebPixel(admin, shop);
-  if (!pixel.ready) throw new GrowthProjectError("Checkout tracking could not be configured. No measurement was started. Please retry.", 503);
+  if (!pixel.ready) {
+    const message = "Checkout tracking could not be configured. Check that the Snapshot app pixel is connected under Settings → Customer events, then retry.";
+    throw new GrowthProjectError(message, 503, message, {}, "pixel");
+  }
   return access;
 }
 

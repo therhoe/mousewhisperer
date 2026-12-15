@@ -3,8 +3,12 @@ export const GROWTH_PROJECT_PAGE_SIZE = 10;
 export type GrowthScope = "STORE" | "PAGE";
 export type MeasurementMode = "VISITORS" | "DURATION";
 
+// Which setup check failed, so the form can link to the right admin screen:
+// the theme editor for the tracker, Customer events for the checkout pixel.
+export type GrowthProjectErrorKind = "tracker" | "pixel";
+
 export class GrowthProjectError extends Error {
-  constructor(message: string, public status = 400, public translationKey = message, public translationValues: Record<string, string | number> = {}) {
+  constructor(message: string, public status = 400, public translationKey = message, public translationValues: Record<string, string | number> = {}, public kind: GrowthProjectErrorKind | null = null) {
     super(message);
     this.name = "GrowthProjectError";
   }
