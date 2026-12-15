@@ -33,6 +33,7 @@ function loadSetup() {
       return clock.now;
     }
   }
+  const logs = [];
   vm.runInNewContext(
     code,
     {
@@ -41,10 +42,33 @@ function loadSetup() {
       URL,
       Date: FixedDate,
       process: { env },
+      console: { error: (...args) => logs.push(args) },
     },
     { filename: "web-pixel.server.ts" },
   );
-  return { ...module.exports, clock, env };
+  return { ...module.exports, clock, env, logs };
+}
+
+// Shaped like shopify-api's GraphqlQueryError, which admin.graphql throws when
+// a response carries top-level GraphQL errors.
+function graphqlQueryError(message, code) {
+  return Object.assign(new Error(message), {
+    name: "GraphqlQueryError",
+    body: {
+      errors: {
+        graphQLErrors: [{ message, ...(code ? { extensions: { code } } : {}) }],
+      },
+    },
+  });
+}
+
+function loggedFailure(setup) {
+  assert.equal(setup.logs.length, 1, "Each failed setup logs once");
+  const [label, payload] = setup.logs[0];
+  assert.equal(label, "Web pixel setup failed");
+  // Error codes such as INVALID_SETTINGS are fine; endpoint values are not.
+  assert.doesNotMatch(payload, /api\/track|apiEndpoint|https?:/i);
+  return JSON.parse(payload);
 }
 
 function response(data, { errors, status = 200 } = {}) {
@@ -373,4 +397,98 @@ test("app URL path/query/trailing slash cannot leak into the configured tracking
     },
   ]);
   assert.equal((await setup.ensureWebPixel(f.admin, SHOP)).ready, true);
+});
+
+test("a store with no pixel (lookup throws 'No web pixel was found') gets one created", async () => {
+  for (const lookup of [
+    graphqlQueryError("No web pixel was found for this app.", "NOT_FOUND"),
+    graphqlQueryError("No web pixel was found for this app."),
+    response(null, {
+      errors: [{ message: "No web pixel was found for this app." }],
+    }),
+  ]) {
+    const setup = loadSetup();
+    const f = adminFixture([
+      lookup,
+      (call) => {
+        assert.match(call.query, /webPixelCreate\(webPixel: \$webPixel\)/);
+        return mutationResponse("webPixelCreate", endpoint());
+      },
+    ]);
+    const result = await setup.ensureWebPixel(f.admin, SHOP);
+    assert.equal(result.ready, true);
+    assert.equal(result.changed, true);
+    assert.equal(f.calls.length, 2);
+    assert.equal(setup.logs.length, 0);
+  }
+});
+
+test("other lookup errors fail, are not mistaken for a missing pixel, and log Shopify's wording", async () => {
+  const setup = loadSetup();
+  const f = adminFixture([
+    graphqlQueryError("Access denied for webPixel field.", "ACCESS_DENIED"),
+  ]);
+  const result = await setup.ensureWebPixel(f.admin, SHOP);
+  assert.equal(result.ready, false);
+  assert.equal(result.reason, "setup_failed");
+  assert.equal(f.calls.length, 1, "No blind creation after an unknown error");
+  const logged = loggedFailure(setup);
+  assert.equal(logged.shop, SHOP);
+  assert.equal(logged.step, "lookup");
+  assert.match(logged.detail, /Access denied for webPixel field\. \(ACCESS_DENIED\)/);
+});
+
+test("mutation userErrors are logged with their codes and the failing step", async () => {
+  const create = loadSetup();
+  const createFixture = adminFixture([
+    response({ webPixel: null }),
+    mutationResponse("webPixelCreate", endpoint(), {
+      userErrors: [{ code: "NO_EXTENSION", message: "No extension found" }],
+      webPixel: null,
+    }),
+  ]);
+  assert.equal((await create.ensureWebPixel(createFixture.admin, SHOP)).ready, false);
+  const created = loggedFailure(create);
+  assert.equal(created.step, "create");
+  assert.match(created.detail, /userErrors: NO_EXTENSION No extension found/);
+
+  const update = loadSetup();
+  const updateFixture = adminFixture([
+    response({ webPixel: pixel(`${APP_URL}/api/track`) }),
+    mutationResponse("webPixelUpdate", endpoint(), {
+      userErrors: [{ code: "INVALID_SETTINGS" }],
+      webPixel: null,
+    }),
+  ]);
+  assert.equal((await update.ensureWebPixel(updateFixture.admin, SHOP)).ready, false);
+  const updated = loggedFailure(update);
+  assert.equal(updated.step, "update");
+  assert.match(updated.detail, /userErrors: INVALID_SETTINGS/);
+});
+
+test("HTTP failures log their status, and long details are cut short", async () => {
+  const http = loadSetup();
+  const httpFixture = adminFixture([response(null, { status: 403 })]);
+  await http.ensureWebPixel(httpFixture.admin, SHOP);
+  assert.match(loggedFailure(http).detail, /HTTP 403/);
+
+  const long = loadSetup();
+  const longFixture = adminFixture([new Error("x".repeat(2000))]);
+  await long.ensureWebPixel(longFixture.admin, SHOP);
+  assert.ok(loggedFailure(long).detail.length <= 501);
+});
+
+test("pixel status reports a store with no pixel as missing, and other errors as unknown", async () => {
+  const setup = loadSetup();
+  for (const [step, expected] of [
+    [graphqlQueryError("No web pixel was found for this app."), "missing"],
+    [response({ webPixel: null }), "missing"],
+    [response({ webPixel: pixel(endpoint()) }), "active"],
+    [graphqlQueryError("Access denied", "ACCESS_DENIED"), "unknown"],
+    [new Error("Network unavailable"), "unknown"],
+  ]) {
+    const f = adminFixture([step]);
+    assert.equal(await setup.getWebPixelStatus(f.admin), expected);
+  }
+  assert.equal(setup.logs.length, 0, "Status checks never log setup failures");
 });

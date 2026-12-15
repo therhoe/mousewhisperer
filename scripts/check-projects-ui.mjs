@@ -224,6 +224,7 @@ function harness(file, data = { project, shop: "owner.myshopify.com" }) {
     },
     startGrowthMeasurement: async (shop, _admin, id, form) => {
       state.calls.push(["start", shop, id, form]);
+      if (state.startError) throw state.startError;
       return { measurementId: "measurement-two" };
     },
     transitionGrowthMeasurement: async (...args) =>
@@ -322,7 +323,10 @@ function harness(file, data = { project, shop: "owner.myshopify.com" }) {
         React.createElement("dialog", { "data-open": String(open) }, children),
       TitleBar: () => null,
     },
-    "../utils/snapshot-setup": { trackerEditorUrl: () => "https://owner.myshopify.com/admin/themes/current/editor" },
+    "../utils/snapshot-setup": {
+      trackerEditorUrl: () => "https://owner.myshopify.com/admin/themes/current/editor",
+      customerEventsUrl: () => "https://owner.myshopify.com/admin/settings/customer_events",
+    },
     "../components/GrowthProjectForm": {
       GrowthProjectForm: ({ projectId, next, onClose }) => {
         state.modalClose = onClose;
@@ -421,7 +425,7 @@ function harness(file, data = { project, shop: "owner.myshopify.com" }) {
       params: { id },
     });
   };
-  return { state, route, render, action };
+  return { state, route, render, action, fetcher };
 }
 
 test("project creation is authenticated, keeps quick-create destination, and rejects arbitrary redirects", async () => {
@@ -495,6 +499,60 @@ test("validation responses retain interpolation keys for translated error messag
   assert.equal(response.status, 400);
   assert.equal(error.errorKey, "Use no more than {maximum} characters.");
   assert.equal(error.errorValues.maximum, 120);
+});
+
+test("setup failures tell the form which admin screen can fix them", async () => {
+  const cases = [
+    [
+      new pure.GrowthProjectError(
+        "Checkout tracking could not be configured. Check that the Snapshot app pixel is connected under Settings → Customer events, then retry.",
+        503,
+        undefined,
+        {},
+        "pixel",
+      ),
+      503,
+      "pixel",
+    ],
+    [
+      new pure.GrowthProjectError(
+        "Enable Snapshot Tracker in the theme editor, save, then return here.",
+        409,
+        undefined,
+        {},
+        "tracker",
+      ),
+      409,
+      "tracker",
+    ],
+    [new pure.GrowthProjectError("Invalid action."), 400, null],
+  ];
+  for (const [error, status, kind] of cases) {
+    const h = harness("app/routes/app.projects.$id.tsx");
+    h.state.startError = error;
+    const response = await h.action({ intent: "start-measurement" });
+    const body = await response.json();
+    assert.equal(response.status, status);
+    assert.equal(body.errorKind, kind);
+    assert.equal(body.errorKey, error.message);
+  }
+});
+
+test("the form links to Customer events for pixel errors and to the theme editor only for tracker errors", () => {
+  const h = harness("app/components/GrowthProjectForm.tsx");
+  const props = { open: true, onClose() {}, shop: "owner.myshopify.com", projectId: "project-one" };
+  const linkLabels = (kind) => {
+    h.fetcher.data = { error: "Setup failed.", errorKind: kind };
+    h.render(props);
+    return h.state.buttons.filter((button) => button.url).map((button) => [button.label, button.url]);
+  };
+  assert.deepEqual(linkLabels("pixel"), [
+    ["Open Customer events", "https://owner.myshopify.com/admin/settings/customer_events"],
+  ]);
+  assert.deepEqual(linkLabels("tracker"), [
+    ["Open theme editor", "https://owner.myshopify.com/admin/themes/current/editor"],
+  ]);
+  assert.deepEqual(linkLabels(null), []);
 });
 
 test("project default filters reach the results sheet and can be explicitly cleared without changing the audience", () => {

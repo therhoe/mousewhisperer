@@ -15,7 +15,7 @@ import {
   TextField,
 } from "@shopify/polaris";
 import { useI18n } from "../utils/i18n";
-import { trackerEditorUrl } from "../utils/snapshot-setup";
+import { customerEventsUrl, trackerEditorUrl } from "../utils/snapshot-setup";
 
 type Resource = { id: string; title: string; handle: string };
 export function GrowthProjectForm({
@@ -42,6 +42,7 @@ export function GrowthProjectForm({
     error?: string;
     errorKey?: string;
     errorValues?: Record<string, string | number>;
+    errorKind?: "tracker" | "pixel" | null;
   }>();
   const sourceFetcher = useFetcher<{ sources: string[] }>();
   const sourceLoad = useRef(sourceFetcher.load);
@@ -134,6 +135,8 @@ export function GrowthProjectForm({
     });
   }
   const editorUrl = trackerEditorUrl(shop, app?.apiKey || "");
+  const pixelSettingsUrl = customerEventsUrl(shop);
+  const errorKind = fetcher.data?.errorKind;
   const knownSources = sourceFetcher.data?.sources || sources;
   const OTHER = "__other__";
   const sourceOptions = [
@@ -177,10 +180,17 @@ export function GrowthProjectForm({
                     fetcher.data.errorValues,
                   )}
                 </p>
-                {editorUrl && !projectOnly && (
+                {errorKind === "tracker" && editorUrl && !projectOnly && (
                   <div>
                     <Button url={editorUrl} external>
                       {t("Open theme editor")}
+                    </Button>
+                  </div>
+                )}
+                {errorKind === "pixel" && pixelSettingsUrl && !projectOnly && (
+                  <div>
+                    <Button url={pixelSettingsUrl} external>
+                      {t("Open Customer events")}
                     </Button>
                   </div>
                 )}

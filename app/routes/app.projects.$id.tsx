@@ -135,6 +135,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
               : error.message,
           errorValues:
             error instanceof GrowthProjectError ? error.translationValues : {},
+          errorKind: error instanceof GrowthProjectError ? error.kind : null,
         },
         { status: error.status },
       );
